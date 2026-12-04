@@ -1,0 +1,102 @@
+﻿@page "/nastaveni"
+@using MujVykaz.Services
+@inject AttendanceService Attendance
+@inject NavigationManager Nav
+
+<PageTitle>Nastavení a záloha</PageTitle>
+
+<div class="container py-4" style="max-width: 850px;">
+    <div class="card shadow-sm border-dark">
+        <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-2">
+            <h5 class="mb-0">⚙ Osobní nastavení a záloha dat</h5>
+            <button class="btn btn-sm btn-outline-light fw-bold" title="Zavřít a vrátit se na výkaz" @onclick="CloseSettings">✕</button>
+        </div>
+
+        <div class="card-body">
+            @if (!string.IsNullOrEmpty(_message))
+            {
+                <div class="alert alert-success py-2">@_message</div>
+            }
+
+            <h6 class="border-bottom pb-1 mb-3 text-primary">Identifikace zaměstnance</h6>
+            <div class="row g-3 mb-4">
+                <div class="col-md-7">
+                    <label class="form-label fw-semibold">Jméno a příjmení</label>
+                    <input class="form-control" placeholder="Např. Jan Novák" @bind="Attendance.Settings.UserName" />
+                </div>
+                <div class="col-md-5">
+                    <label class="form-label fw-semibold">Osobní číslo</label>
+                    <input class="form-control" placeholder="Např. 1042" @bind="Attendance.Settings.PersonalNumber" />
+                </div>
+            </div>
+
+            <h6 class="border-bottom pb-1 mb-3 text-primary">Pracovní doba a pravidla</h6>
+            <div class="row g-3 mb-4">
+                <div class="col-md-4">
+                    <label class="form-label fw-semibold">Denní úvazek (hodiny)</label>
+                    <input type="number" step="0.5" class="form-control" @bind="Attendance.Settings.DailyFundHours" />
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label fw-semibold">Výchozí stát (hranice)</label>
+                    <input class="form-control" @bind="Attendance.Settings.DefaultBorderCountry" />
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label fw-semibold">Délka oběda (minuty)</label>
+                    <input type="number" class="form-control" @bind="Attendance.Settings.AutoLunchMinutes" disabled="@(!Attendance.Settings.EnableAutoLunch)" />
+                </div>
+                <div class="col-12">
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" id="swAutoLunch" @bind="Attendance.Settings.EnableAutoLunch" />
+                        <label class="form-check-label" for="swAutoLunch">
+                            Automaticky odečítat přestávku na oběd při odpracování více než @Attendance.Settings.AutoLunchAfterHours hodin (pokud není zadána ručně)
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center border-top pt-3">
+                <button class="btn btn-primary px-4" @onclick="Save">💾 Uložit nastavení</button>
+                <button class="btn btn-outline-secondary" @onclick="CloseSettings">Zpět na výkaz</button>
+            </div>
+
+            <hr class="my-4" />
+
+            <h6 class="border-bottom pb-1 mb-3 text-primary">Záloha dat (JSON)</h6>
+            <p class="small text-muted">
+                Data jsou uložena lokálně v tomto prohlížeči. Zde si je můžeš kdykoli zkopírovat a uložit do souboru.
+            </p>
+            <button class="btn btn-outline-dark btn-sm" @onclick="GenerateBackup">Vygenerovat JSON zálohu</button>
+
+            @if (!string.IsNullOrEmpty(_backupJson))
+            {
+                <textarea class="form-control mt-2 font-monospace small" rows="6" readonly>@_backupJson</textarea>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private string? _message;
+    private string? _backupJson;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Attendance.InitializeAsync();
+    }
+
+    private async Task Save()
+    {
+        await Attendance.SaveSettingsAsync(Attendance.Settings);
+        _message = "Nastavení bylo úspěšně uloženo.";
+    }
+
+    private void GenerateBackup()
+    {
+        _backupJson = Attendance.ExportAllToJson();
+    }
+
+    private void CloseSettings()
+    {
+        Nav.NavigateTo("/");
+    }
+}

@@ -1,0 +1,620 @@
+﻿@page "/"
+@using MujVykaz.Models
+@using MujVykaz.Services
+@inject AttendanceService Attendance
+@inject NavigationManager Nav
+
+<PageTitle>Můj výkaz docházky</PageTitle>
+
+<!-- Kontejner na celou výšku okna: horní část stojí, tabulka dnů roluje -->
+<div class="d-flex flex-column px-3 pt-2 pb-2" style="height: calc(100vh - 3.5rem); overflow: hidden;">
+
+    <!-- UKOTVENÁ HORNÍ ČÁST -->
+    <div class="flex-shrink-0">
+        <!-- Hlavička -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+            <div>
+                <h4 class="mb-0 fw-bold">Docházka – @_currentMonth.ToString("MMMM yyyy")</h4>
+                @if (!string.IsNullOrWhiteSpace(Attendance.Settings.UserName))
+                {
+                    <small class="text-muted">
+                        @Attendance.Settings.UserName
+                        @(string.IsNullOrWhiteSpace(Attendance.Settings.PersonalNumber) ? "" : $"(os. č. {Attendance.Settings.PersonalNumber})")
+                    </small>
+                }
+            </div>
+
+            <div class="d-flex gap-2 flex-wrap">
+                <button class="btn @(_isClockedIn? "btn-danger" : "btn-success") fw-bold btn-sm px-3" @onclick="HandleQuickClock">
+                    @(_isClockedIn? "⏹ Pípnout ODCHOD" : "▶ Pípnout PŘÍCHOD")
+                </button>
+                <a href="/nastaveni" class="btn btn-outline-dark btn-sm">
+                    ⚙ Nastavení & Záloha
+                </a>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_statusMessage))
+        {
+            <div class="alert alert-info alert-dismissible fade show py-1 px-3 mb-2 small" role="alert">
+                @_statusMessage
+                <button type="button" class="btn-close py-2" @onclick="() => _statusMessage = null"></button>
+            </div>
+        }
+
+        <!-- Přehledový blok měsíce -->
+        <div class="card bg-light border-secondary-subtle mb-2 shadow-sm">
+            <div class="card-body py-2 px-3">
+                <div class="row g-2 text-center">
+                    <div class="col-6 col-md-3">
+                        <div class="bg-white rounded border py-1 px-2 h-100">
+                            <div class="text-muted small">Měsíční fond</div>
+                            <div class="fs-5 fw-bold">@FormatHours(_monthlyFund)</div>
+                            @if (_monthVacationHours > 0)
+                            {
+                                <div class="text-primary" style="font-size: 0.75rem;">
+                                    Po odečtu dovolené: <strong>@FormatHours(Math.Max(0, _monthlyFund - _monthVacationHours))</strong>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="col-6 col-md-3">
+                        <div class="bg-white rounded border py-1 px-2 h-100">
+                            <div class="text-muted small">Odpracováno / uznáno</div>
+                            <div class="fs-5 fw-bold">@FormatHours(_workedUpToToday)</div>
+                            <div class="text-muted" style="font-size: 0.75rem;">
+                                Plán celý měsíc: @FormatHours(_totalMonthPlannedHours)
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-6 col-md-3">
+                        <div class="bg-white rounded border py-1 px-2 h-100">
+                            <div class="text-muted small">Průběžné saldo (k dnešku)</div>
+                            <div class="fs-5 fw-bold @(_runningBalance >= 0 ? "text-success" : "text-danger")">
+                                @(_runningBalance >= 0 ? "+" : "")@FormatHours(_runningBalance)
+                            </div>
+                            <div class="text-muted" style="font-size: 0.75rem;">
+                                Bez budoucích dnů
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-6 col-md-3">
+                        <div class="bg-white rounded border py-1 px-2 h-100">
+                            <div class="text-muted small">Zbývá do měsíčního fondu</div>
+                            <div class="fs-5 fw-bold">@FormatHours(Math.Max(0, _monthlyFund - _totalMonthPlannedHours))</div>
+                            <div class="text-muted" style="font-size: 0.75rem;">
+                                Vč. plánované dovolené
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Navigace měsíců a hromadné schválení -->
+                <div class="d-flex flex-wrap justify-content-between align-items-center mt-2 pt-2 border-top gap-2">
+                    <div class="btn-group btn-group-sm">
+                        <button class="btn btn-outline-primary" @onclick="() => ChangeMonth(-1)">◀ Předchozí měsíc</button>
+                        <button class="btn btn-outline-secondary" @onclick="GoToCurrentMonth">Aktuální</button>
+                        <button class="btn btn-outline-primary" @onclick="() => ChangeMonth(1)">Další měsíc ▶</button>
+                    </div>
+
+                    <button class="btn btn-sm btn-success" @onclick="SubmitWholeMonth">
+                        ✔ Odeslat celý měsíc ke schválení
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ROLOVACÍ TABULKA DNŮ -->
+    <div class="flex-grow-1 overflow-auto border rounded bg-white shadow-sm">
+        <table class="table table-sm table-hover align-middle mb-0">
+            <thead class="table-dark sticky-top" style="z-index: 1;">
+                <tr>
+                    <th style="width: 145px;">Datum</th>
+                    <th>Časy / Aktivity</th>
+                    <th style="width: 90px;">Čistý čas</th>
+                    <th style="width: 210px;">Příznaky</th>
+                    <th>Poznámka</th>
+                    <th style="width: 125px;">Stav</th>
+                </tr>
+            </thead>
+            <tbody>
+                @{
+                    var today = DateOnly.FromDateTime(DateTime.Now);
+                }
+                @foreach (var day in _monthDays)
+                {
+                    var isWeekendOrHoliday = !Attendance.IsWorkDay(day.Date);
+                    var netTime = Attendance.CalculateDayNetTime(day);
+                    var isSelected = _selectedDay?.Date == day.Date;
+
+                    var rowClass = isSelected ? "table-primary fw-semibold" :
+                                   day.Date == today ? "table-info" :
+                                   isWeekendOrHoliday ? "table-secondary text-muted" : "";
+
+                    var hasHO = day.Blocks.Any(b => b.Type == EntryType.HomeOffice);
+                    var hasVacation = day.Blocks.Any(b => b.Type == EntryType.Vacation);
+                    var hasDoctor = day.Blocks.Any(b => b.Type == EntryType.Doctor);
+                    var hasTrip = day.Blocks.Any(b => b.IsBusinessTrip || b.Type == EntryType.BusinessTrip);
+                    var hasUnclosedPastBlock = day.Date < today && day.Blocks.Any(b => b.EndTime == null);
+
+                    var borderCountries = day.Blocks
+                        .Where(b => b.CrossedBorder && !string.IsNullOrWhiteSpace(b.BorderCountry))
+                        .Select(b => b.BorderCountry)
+                        .Distinct()
+                        .ToList();
+
+                    <!-- Řádek dne -->
+                    <tr class="@rowClass" style="cursor: pointer;" @onclick="() => ToggleSelectDay(day)">
+                        <td class="text-nowrap">
+                            <span class="me-1 text-muted">@(isSelected? "▼" : "▶")</span>
+                            @day.Date.ToString("dd.MM. (ddd)")
+                            @if (AttendanceService.IsCzechPublicHoliday(day.Date))
+                            {
+                                <span class="badge bg-warning text-dark ms-1">Svátek</span>
+                            }
+                        </td>
+                        <td>
+                            @foreach (var b in day.Blocks)
+                            {
+                                <span class="badge bg-light text-dark border me-1">
+                                    @GetEntryTypeShort(b.Type) @b.StartTime.ToString("HH:mm")–@(b.EndTime?.ToString("HH:mm") ?? "...")
+                                </span>
+                            }
+                        </td>
+                        <td class="fw-bold">
+                            @(netTime > TimeSpan.Zero? netTime.ToString(@"hh\:mm") : "-")
+                        </td>
+                        <td>
+                            @if (hasHO)
+                            {
+                                <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle me-1">🏠 HO</span>
+                            }
+                            @if (hasVacation)
+                            {
+                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle me-1">🌴 Dovolená</span>
+                            }
+                            @if (hasDoctor)
+                            {
+                                <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle me-1">🩺 Lékař</span>
+                            }
+                            @if (hasTrip)
+                            {
+                                <span class="badge bg-info text-dark me-1">🚗 CN</span>
+                            }
+                            @foreach (var country in borderCountries)
+                            {
+                                <span class="badge bg-dark me-1">🌍 @country</span>
+                            }
+                            @if (hasUnclosedPastBlock)
+                            {
+                                <span class="badge bg-danger me-1" title="V tomto dni chybí čas odchodu">⚠️ Chybí odchod</span>
+                            }
+                        </td>
+                        <td class="small text-truncate" style="max-width: 240px;">
+                            @GetCombinedDaySummaryNote(day)
+                        </td>
+                        <td>@RenderStatusBadge(day.Status)</td>
+                    </tr>
+
+                    <!-- ROZBALENÁ EDITACE KONKRÉTNÍHO DNE (S AUTOMATICKÝM UKLÁDÁNÍM) -->
+                    @if (isSelected && _selectedDay != null)
+                    {
+                        <tr>
+                            <td colspan="6" class="p-0">
+                                <div class="p-3 border-top border-bottom border-primary border-2" style="background-color: #eef3f9;">
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <div class="d-flex align-items-center gap-2">
+                                            <span class="fw-bold text-primary fs-6">
+                                                Úprava dne: @_selectedDay.Date.ToString("dddd d. M. yyyy")
+                                            </span>
+                                            @if (_selectedDay.IsLocked)
+                                            {
+                                                <span class="badge bg-success">🔒 Zamčeno (Schváleno)</span>
+                                            }
+                                            else if (!string.IsNullOrEmpty(_autoSaveStatus))
+                                            {
+                                                <span class="badge bg-light text-success border border-success-subtle">
+                                                    @_autoSaveStatus
+                                                </span>
+                                            }
+                                        </div>
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="CollapseSelectedDay">Sbalit ▲</button>
+                                    </div>
+
+                                    @if (_selectedDay.Status == ApprovalStatus.Rejected && !string.IsNullOrWhiteSpace(_selectedDay.ReviewerNote))
+                                    {
+                                        <div class="alert alert-danger py-2 mb-2">
+                                            <strong>Zamítnuto vedoucím:</strong> @_selectedDay.ReviewerNote
+                                        </div>
+                                    }
+
+                                    <!-- Přednastavené volby NAHOŘE -->
+                                    @if (!_selectedDay.IsLocked)
+                                    {
+                                        <div class="d-flex gap-2 mb-3 flex-wrap">
+                                            <button class="btn btn-sm btn-primary" @onclick="() => AddBlock(EntryType.Office)">+ Přidat aktivitu</button>
+                                            <button class="btn btn-sm btn-outline-success bg-white" @onclick="() => AddFullDayPreset(EntryType.HomeOffice)">🏠 Celý den HO</button>
+                                            <button class="btn btn-sm btn-outline-info bg-white" @onclick="() => AddFullDayPreset(EntryType.Vacation)">🌴 Celý den Dovolená</button>
+                                            <button class="btn btn-sm btn-outline-secondary bg-white" @onclick="() => AddFullDayPreset(EntryType.Doctor)">🩺 Celý den Lékař</button>
+                                        </div>
+                                    }
+
+                                    <!-- Zarámované jednotlivé aktivity -->
+                                    @if (!_selectedDay.Blocks.Any())
+                                    {
+                                        <div class="text-muted small fst-italic mb-3">Zatím nejsou zadané žádné časové úseky.</div>
+                                    }
+                                    else
+                                    {
+                                        <div class="d-flex flex-column gap-2 mb-3">
+                                            @foreach (var block in _selectedDay.Blocks)
+                                            {
+                                                <div class="card border-secondary shadow-sm bg-white">
+                                                    <div class="card-body p-2">
+                                                        <!-- Řádek 1: Typ aktivity, časy, délka, smazat -->
+                                                        <div class="row g-2 align-items-center mb-2">
+                                                            <div class="col-md-3">
+                                                                <select class="form-select form-select-sm fw-semibold"
+                                                                        @bind="block.Type"
+                                                                        @bind:after="AutoSaveSelectedDay"
+                                                                        disabled="@_selectedDay.IsLocked">
+                                                                    <option value="@EntryType.Office">🏢 Práce (Kancelář/Dílna)</option>
+                                                                    <option value="@EntryType.HomeOffice">🏠 Home Office (HO)</option>
+                                                                    <option value="@EntryType.Vacation">🌴 Dovolená</option>
+                                                                    <option value="@EntryType.Doctor">🩺 Lékař</option>
+                                                                    <option value="@EntryType.BusinessTrip">🚗 Pracovní cesta (CN)</option>
+                                                                    <option value="@EntryType.Break">☕ Přestávka / Oběd</option>
+                                                                </select>
+                                                            </div>
+                                                            <div class="col-4 col-md-2">
+                                                                <input type="time" class="form-control form-control-sm"
+                                                                       @bind="block.StartTime"
+                                                                       @bind:after="AutoSaveSelectedDay"
+                                                                       disabled="@_selectedDay.IsLocked" />
+                                                            </div>
+                                                            <div class="col-4 col-md-2">
+                                                                <input type="time" class="form-control form-control-sm"
+                                                                       @bind="block.EndTime"
+                                                                       @bind:after="AutoSaveSelectedDay"
+                                                                       disabled="@_selectedDay.IsLocked" />
+                                                            </div>
+                                                            <div class="col-4 col-md-3 text-muted small">
+                                                                Délka: <strong>@block.GetDuration().ToString(@"hh\:mm")</strong>
+                                                                @(block.EndTime == null ? "(probíhá)" : "")
+                                                            </div>
+                                                            <div class="col-md-2 text-end">
+                                                                @if (!_selectedDay.IsLocked)
+                                                                {
+                                                                    <button class="btn btn-sm btn-outline-danger py-0 px-2" @onclick="() => RemoveBlock(block)">✕ Smazat</button>
+                                                                }
+                                                            </div>
+                                                        </div>
+
+                                                        <!-- Řádek 2: CN, Překročení hranice a poznámka k této aktivitě -->
+                                                        <div class="row g-2 align-items-center pt-1 border-top">
+                                                            <div class="col-auto">
+                                                                <div class="form-check form-check-inline mb-0">
+                                                                    <input class="form-check-input" type="checkbox" id="cn_@block.Id"
+                                                                           @bind="block.IsBusinessTrip"
+                                                                           @bind:after="AutoSaveSelectedDay"
+                                                                           disabled="@_selectedDay.IsLocked" />
+                                                                    <label class="form-check-label small" for="cn_@block.Id">CN</label>
+                                                                </div>
+                                                            </div>
+
+                                                            <div class="col-auto">
+                                                                <div class="form-check form-check-inline mb-0">
+                                                                    <input class="form-check-input" type="checkbox" id="br_@block.Id"
+                                                                           checked="@block.CrossedBorder"
+                                                                           @onchange="(e) => ToggleBlockBorder(block, (bool)(e.Value ?? false))"
+                                                                           disabled="@_selectedDay.IsLocked" />
+                                                                    <label class="form-check-label small" for="br_@block.Id">Překročení hranice</label>
+                                                                </div>
+                                                            </div>
+
+                                                            @if (block.CrossedBorder)
+                                                            {
+                                                                <div class="col-md-4">
+                                                                    <div class="input-group input-group-sm">
+                                                                        <input class="form-control" placeholder="Stát (např. Německo)"
+                                                                               @bind="block.BorderCountry"
+                                                                               @bind:after="AutoSaveSelectedDay"
+                                                                               disabled="@_selectedDay.IsLocked" />
+                                                                        <input type="time" class="form-control" title="Čas přechodu hranice"
+                                                                               @bind="block.BorderCrossingTime"
+                                                                               @bind:after="AutoSaveSelectedDay"
+                                                                               disabled="@_selectedDay.IsLocked" />
+                                                                    </div>
+                                                                </div>
+                                                            }
+
+                                                            <div class="col">
+                                                                <input class="form-control form-control-sm" placeholder="Poznámka k této aktivitě..."
+                                                                       @bind="block.Note"
+                                                                       @bind:after="AutoSaveSelectedDay"
+                                                                       disabled="@_selectedDay.IsLocked" />
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+
+                                    <!-- Celodenní poznámka a volitelné odeslání dne ke schválení -->
+                                    <div class="row g-2 align-items-end">
+                                        <div class="col-md-8">
+                                            <label class="form-label small fw-semibold mb-1">Obecná poznámka k celému dni</label>
+                                            <input class="form-control form-control-sm bg-white" placeholder="Volitelná poznámka za celý den..."
+                                                   @bind="_selectedDay.Note"
+                                                   @bind:after="AutoSaveSelectedDay"
+                                                   disabled="@_selectedDay.IsLocked" />
+                                        </div>
+
+                                        @if (!_selectedDay.IsLocked && _selectedDay.Status != ApprovalStatus.Submitted)
+                                        {
+                                            <div class="col-md-4 d-flex justify-content-md-end mt-2 mt-md-0">
+                                                <button class="btn btn-outline-success bg-white btn-sm" @onclick="SubmitDayForApproval">✔ Odeslat den ke schválení</button>
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "event")]
+    public string? ClockEvent { get; set; }
+
+    private DateOnly _currentMonth = new(DateTime.Now.Year, DateTime.Now.Month, 1);
+    private List<WorkDay> _monthDays = new();
+    private WorkDay? _selectedDay;
+    private string? _statusMessage;
+    private string? _autoSaveStatus;
+
+    private double _monthlyFund;
+    private double _monthVacationHours;
+    private double _totalMonthPlannedHours;
+    private double _workedUpToToday;
+    private double _runningBalance;
+    private bool _isClockedIn;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Attendance.InitializeAsync();
+
+        if (!string.IsNullOrWhiteSpace(ClockEvent))
+        {
+            _statusMessage = await Attendance.ToggleClockInOutAsync();
+            Nav.NavigateTo("/", replace: true);
+        }
+
+        RefreshMonthData();
+    }
+
+    private void RefreshMonthData()
+    {
+        _monthDays.Clear();
+        int daysCount = DateTime.DaysInMonth(_currentMonth.Year, _currentMonth.Month);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+
+        TimeSpan totalMonthSpan = TimeSpan.Zero;
+        TimeSpan upToTodaySpan = TimeSpan.Zero;
+
+        for (int d = 1; d <= daysCount; d++)
+        {
+            var date = new DateOnly(_currentMonth.Year, _currentMonth.Month, d);
+            var day = Attendance.GetOrCreateDay(date);
+            _monthDays.Add(day);
+
+            var dayNet = Attendance.CalculateDayNetTime(day);
+            totalMonthSpan += dayNet;
+
+            if (date <= today)
+            {
+                upToTodaySpan += dayNet;
+            }
+        }
+
+        _monthlyFund = Attendance.GetMonthlyFundHours(_currentMonth.Year, _currentMonth.Month);
+        _monthVacationHours = Attendance.GetMonthVacationHours(_currentMonth.Year, _currentMonth.Month);
+        _totalMonthPlannedHours = totalMonthSpan.TotalHours;
+        _workedUpToToday = upToTodaySpan.TotalHours;
+
+        if (_currentMonth.Year == today.Year && _currentMonth.Month == today.Month)
+        {
+            var fundUpToToday = Attendance.GetFundUpToDateHours(today);
+            _runningBalance = _workedUpToToday - fundUpToToday;
+        }
+        else if (_currentMonth < new DateOnly(today.Year, today.Month, 1))
+        {
+            _runningBalance = _totalMonthPlannedHours - _monthlyFund;
+        }
+        else
+        {
+            _runningBalance = 0;
+        }
+
+        var todayRecord = Attendance.GetOrCreateDay(today);
+        _isClockedIn = todayRecord.Blocks.Any(b => b.EndTime == null);
+    }
+
+    private async Task HandleQuickClock()
+    {
+        _statusMessage = await Attendance.ToggleClockInOutAsync();
+        RefreshMonthData();
+    }
+
+    private async Task ChangeMonth(int delta)
+    {
+        await AutoSaveSelectedDay();
+        _currentMonth = _currentMonth.AddMonths(delta);
+        _selectedDay = null;
+        _autoSaveStatus = null;
+        RefreshMonthData();
+    }
+
+    private async Task GoToCurrentMonth()
+    {
+        await AutoSaveSelectedDay();
+        _currentMonth = new DateOnly(DateTime.Now.Year, DateTime.Now.Month, 1);
+        _selectedDay = null;
+        _autoSaveStatus = null;
+        RefreshMonthData();
+    }
+
+    private async Task ToggleSelectDay(WorkDay day)
+    {
+        if (_selectedDay != null)
+        {
+            await AutoSaveSelectedDay();
+        }
+
+        if (_selectedDay?.Date == day.Date)
+        {
+            _selectedDay = null;
+            _autoSaveStatus = null;
+        }
+        else
+        {
+            _selectedDay = day;
+            _autoSaveStatus = null;
+        }
+    }
+
+    private async Task CollapseSelectedDay()
+    {
+        await AutoSaveSelectedDay();
+        _selectedDay = null;
+        _autoSaveStatus = null;
+    }
+
+    private async Task ToggleBlockBorder(TimeBlock block, bool isChecked)
+    {
+        block.CrossedBorder = isChecked;
+        if (isChecked && string.IsNullOrWhiteSpace(block.BorderCountry))
+        {
+            block.BorderCountry = Attendance.Settings.DefaultBorderCountry;
+        }
+        await AutoSaveSelectedDay();
+    }
+
+    private async Task AddBlock(EntryType type)
+    {
+        if (_selectedDay == null) return;
+        _selectedDay.Blocks.Add(new TimeBlock
+        {
+            StartTime = new TimeOnly(8, 0),
+            EndTime = new TimeOnly(16, 30),
+            Type = type
+        });
+        await AutoSaveSelectedDay();
+    }
+
+    private async Task AddFullDayPreset(EntryType type)
+    {
+        if (_selectedDay == null) return;
+        _selectedDay.Blocks.Clear();
+        var end = new TimeOnly(8, 0).AddHours(Attendance.Settings.DailyFundHours);
+        _selectedDay.Blocks.Add(new TimeBlock
+        {
+            StartTime = new TimeOnly(8, 0),
+            EndTime = end,
+            Type = type
+        });
+        await AutoSaveSelectedDay();
+    }
+
+    private async Task RemoveBlock(TimeBlock block)
+    {
+        if (_selectedDay == null) return;
+        _selectedDay.Blocks.Remove(block);
+        await AutoSaveSelectedDay();
+    }
+
+    // Automatické uložení při jakékoli úpravě rozbaleného dne
+    private async Task AutoSaveSelectedDay()
+    {
+        if (_selectedDay == null || _selectedDay.IsLocked) return;
+
+        if (_selectedDay.Status == ApprovalStatus.Rejected)
+        {
+            _selectedDay.Status = ApprovalStatus.Draft;
+        }
+
+        await Attendance.SaveDayAsync(_selectedDay);
+        _autoSaveStatus = $"✓ Uloženo ({DateTime.Now:HH:mm:ss})";
+        RefreshMonthData();
+    }
+
+    private async Task SubmitDayForApproval()
+    {
+        if (_selectedDay == null) return;
+        _selectedDay.Status = ApprovalStatus.Submitted;
+        await Attendance.SaveDayAsync(_selectedDay);
+        _statusMessage = $"Den {_selectedDay.Date:d. M. yyyy} byl odeslán ke schválení.";
+        RefreshMonthData();
+    }
+
+    private async Task SubmitWholeMonth()
+    {
+        await AutoSaveSelectedDay();
+        int submitted = await Attendance.SubmitMonthForApprovalAsync(_currentMonth.Year, _currentMonth.Month);
+        _statusMessage = submitted > 0
+            ? $"Ke schválení bylo hromadně odesláno {submitted} dnů."
+            : "V tomto měsíci nejsou žádné nové rozpracované dny k odeslání.";
+        RefreshMonthData();
+    }
+
+    private static string GetCombinedDaySummaryNote(WorkDay day)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(day.Note))
+            parts.Add(day.Note);
+
+        foreach (var b in day.Blocks.Where(x => !string.IsNullOrWhiteSpace(x.Note)))
+            parts.Add(b.Note);
+
+        return string.Join(" | ", parts);
+    }
+
+    private static string FormatHours(double hours)
+    {
+        var sign = hours < 0 ? "-" : "";
+        var abs = Math.Abs(hours);
+        int h = (int)abs;
+        int m = (int)Math.Round((abs - h) * 60);
+        if (m == 60) { h++; m = 0; }
+        return $"{sign}{h}:{m:D2} h";
+    }
+
+    private static string GetEntryTypeShort(EntryType type) => type switch
+    {
+        EntryType.Office => "Práce",
+        EntryType.HomeOffice => "HO",
+        EntryType.Vacation => "Dovolená",
+        EntryType.Doctor => "Lékař",
+        EntryType.BusinessTrip => "CN",
+        EntryType.Break => "Pauza",
+        _ => ""
+    };
+
+    private static RenderFragment RenderStatusBadge(ApprovalStatus status) => status switch
+    {
+        ApprovalStatus.Draft => @<span class="badge bg-secondary">Rozpracováno</span>,
+        ApprovalStatus.Submitted => @<span class="badge bg-warning text-dark">Ke schválení</span>,
+        ApprovalStatus.Approved => @<span class="badge bg-success">🔒 Schváleno</span>,
+        ApprovalStatus.Rejected => @<span class="badge bg-danger">❌ Zamítnuto</span>,
+        _ => @<span></span>
+        };
+}
