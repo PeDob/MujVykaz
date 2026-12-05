@@ -1,49 +1,143 @@
 ﻿using System.Text.Json;
 using Microsoft.JSInterop;
 using MujVykaz.Models;
+using MujVykaz.Services.Storage;
 
 namespace MujVykaz.Services;
 
 public class AttendanceService
 {
     private readonly IJSRuntime _js;
-    private const string DaysStorageKey = "mujvykaz_days_v1";
-    private const string SettingsStorageKey = "mujvykaz_settings_v1";
+    private readonly List<IAttendanceStorage> _providers;
+    private const string ActiveProviderStorageKey = "mujvykaz_active_provider";
 
-    private Dictionary<DateOnly, WorkDay> _days = new();
+    private readonly Dictionary<DateOnly, WorkDay> _days = new();
+    private readonly HashSet<string> _loadedMonths = new();
+
+    public IReadOnlyList<IAttendanceStorage> AvailableProviders => _providers;
+    public IAttendanceStorage ActiveProvider { get; private set; }
     public UserSettings Settings { get; private set; } = new();
-    private bool _isLoaded = false;
 
-    public AttendanceService(IJSRuntime js)
+    private bool _isInitialized = false;
+
+    public AttendanceService(IJSRuntime js, IEnumerable<IAttendanceStorage> providers)
     {
         _js = js;
+        _providers = providers.ToList();
+        ActiveProvider = _providers.First(p => p.Key == "local");
     }
 
     public async Task InitializeAsync()
     {
-        if (_isLoaded) return;
+        if (_isInitialized) return;
 
-        var settingsJson = await _js.InvokeAsync<string?>("localStorage.getItem", SettingsStorageKey);
-        if (!string.IsNullOrWhiteSpace(settingsJson))
+        foreach (var provider in _providers)
         {
-            Settings = JsonSerializer.Deserialize<UserSettings>(settingsJson) ?? new UserSettings();
+            try
+            {
+                await provider.InitializeAsync();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Poskytovatel {provider.Key} se neinicializoval (poběží lokálně): {ex.Message}");
+            }
         }
 
-        var daysJson = await _js.InvokeAsync<string?>("localStorage.getItem", DaysStorageKey);
-        if (!string.IsNullOrWhiteSpace(daysJson))
+        // Obnovení naposledy zvoleného zdroje dat (výchozí je "local")
+        var savedKey = await _js.InvokeAsync<string?>("localStorage.getItem", ActiveProviderStorageKey);
+        if (!string.IsNullOrWhiteSpace(savedKey))
         {
-            var list = JsonSerializer.Deserialize<List<WorkDay>>(daysJson) ?? new();
-            _days = list.ToDictionary(d => d.Date, d => d);
+            var found = _providers.FirstOrDefault(p => p.Key == savedKey);
+            if (found != null && (!found.RequiresAuth || found.IsConnected))
+            {
+                ActiveProvider = found;
+            }
         }
 
-        _isLoaded = true;
+        await ReloadSettingsFromActiveProviderAsync();
+        _isInitialized = true;
+    }
+
+    // Přepnutí větve úložiště (např. "local", "gdrive", "onedrive")
+    public async Task<bool> SwitchProviderAsync(string providerKey, bool connectIfNeeded = true)
+    {
+        var target = _providers.FirstOrDefault(p => p.Key == providerKey);
+        if (target == null) return false;
+
+        if (target.RequiresAuth && !target.IsConnected && connectIfNeeded)
+        {
+            var connected = await target.ConnectAsync();
+            if (!connected) return false;
+        }
+
+        ActiveProvider = target;
+        await _js.InvokeVoidAsync("localStorage.setItem", ActiveProviderStorageKey, target.Key);
+
+        // Vyčištění paměti a načtení dat z nové větve
+        _days.Clear();
+        _loadedMonths.Clear();
+        await ReloadSettingsFromActiveProviderAsync();
+        return true;
+    }
+
+    public async Task DisconnectActiveProviderAsync()
+    {
+        if (ActiveProvider.RequiresAuth)
+        {
+            await ActiveProvider.DisconnectAsync();
+        }
+        await SwitchProviderAsync("local", connectIfNeeded: false);
+    }
+
+    private async Task ReloadSettingsFromActiveProviderAsync()
+    {
+        // Pokud je zvolen cloud, ale vypršel token, čteme bezpečně z lokální zálohy, dokud se uživatel znovu nepřihlásí
+        if (ActiveProvider.RequiresAuth && !ActiveProvider.IsConnected)
+        {
+            var local = _providers.First(p => p.Key == "local");
+            Settings = await local.LoadSettingsAsync() ?? new UserSettings();
+            return;
+        }
+
+        Settings = await ActiveProvider.LoadSettingsAsync() ?? new UserSettings();
     }
 
     public async Task SaveSettingsAsync(UserSettings settings)
     {
         Settings = settings;
-        var json = JsonSerializer.Serialize(Settings);
-        await _js.InvokeVoidAsync("localStorage.setItem", SettingsStorageKey, json);
+
+        // Vždy ukládáme lokální kopii + do aktivní větve (pokud je připojena)
+        var local = _providers.First(p => p.Key == "local");
+        await local.SaveSettingsAsync(Settings);
+
+        if (ActiveProvider.Key != "local" && ActiveProvider.IsConnected)
+        {
+            await ActiveProvider.SaveSettingsAsync(Settings);
+        }
+    }
+
+    public async Task EnsureMonthLoadedAsync(int year, int month)
+    {
+        var monthKey = $"{year}-{month:D2}";
+        if (_loadedMonths.Contains(monthKey)) return;
+
+        List<WorkDay> loadedDays;
+        if (ActiveProvider.RequiresAuth && !ActiveProvider.IsConnected)
+        {
+            var local = _providers.First(p => p.Key == "local");
+            loadedDays = await local.LoadMonthAsync(year, month);
+        }
+        else
+        {
+            loadedDays = await ActiveProvider.LoadMonthAsync(year, month);
+        }
+
+        foreach (var d in loadedDays)
+        {
+            _days[d.Date] = d;
+        }
+
+        _loadedMonths.Add(monthKey);
     }
 
     public WorkDay GetOrCreateDay(DateOnly date)
@@ -59,12 +153,30 @@ public class AttendanceService
     public async Task SaveDayAsync(WorkDay day)
     {
         _days[day.Date] = day;
-        await PersistDaysAsync();
+        await PersistMonthAsync(day.Date.Year, day.Date.Month);
     }
 
-    // Hromadné odeslání všech rozpracovaných dnů v měsíci ke schválení
+    private async Task PersistMonthAsync(int year, int month)
+    {
+        var monthDays = _days.Values
+            .Where(d => d.Date.Year == year && d.Date.Month == month &&
+                        (d.Blocks.Any() || !string.IsNullOrWhiteSpace(d.Note) || d.Status != ApprovalStatus.Draft))
+            .OrderBy(d => d.Date)
+            .ToList();
+
+        // Lokální záloha běží vždy (ochrana proti výpadku internetu)
+        var local = _providers.First(p => p.Key == "local");
+        await local.SaveMonthAsync(year, month, monthDays);
+
+        if (ActiveProvider.Key != "local" && ActiveProvider.IsConnected)
+        {
+            await ActiveProvider.SaveMonthAsync(year, month, monthDays);
+        }
+    }
+
     public async Task<int> SubmitMonthForApprovalAsync(int year, int month)
     {
+        await EnsureMonthLoadedAsync(year, month);
         int count = 0;
         int daysInMonth = DateTime.DaysInMonth(year, month);
 
@@ -80,21 +192,17 @@ public class AttendanceService
 
         if (count > 0)
         {
-            await PersistDaysAsync();
+            await PersistMonthAsync(year, month);
         }
         return count;
-    }
-
-    private async Task PersistDaysAsync()
-    {
-        var json = JsonSerializer.Serialize(_days.Values.OrderBy(d => d.Date).ToList());
-        await _js.InvokeVoidAsync("localStorage.setItem", DaysStorageKey, json);
     }
 
     public async Task<string> ToggleClockInOutAsync(EntryType defaultWorkType = EntryType.Office)
     {
         await InitializeAsync();
         var today = DateOnly.FromDateTime(DateTime.Now);
+        await EnsureMonthLoadedAsync(today.Year, today.Month);
+
         var now = TimeOnly.FromDateTime(DateTime.Now);
         now = new TimeOnly(now.Hour, now.Minute);
 
@@ -123,7 +231,6 @@ public class AttendanceService
         }
     }
 
-    // Výpočet čistého času za den (Draft, Submitted i Approved se počítají; Rejected ne)
     public TimeSpan CalculateDayNetTime(WorkDay day)
     {
         if (day.Status == ApprovalStatus.Rejected)
@@ -166,7 +273,6 @@ public class AttendanceService
         return workTime + excusedTime;
     }
 
-    // Součet naplánované/vybrané dovolené v daném měsíci (v hodinách)
     public double GetMonthVacationHours(int year, int month)
     {
         int daysInMonth = DateTime.DaysInMonth(year, month);

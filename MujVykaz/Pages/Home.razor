@@ -6,22 +6,24 @@
 
 <PageTitle>Můj výkaz docházky</PageTitle>
 
-<!-- Kontejner na celou výšku okna: horní část stojí, tabulka dnů roluje -->
 <div class="d-flex flex-column px-3 pt-2 pb-2" style="height: calc(100vh - 3.5rem); overflow: hidden;">
 
     <!-- UKOTVENÁ HORNÍ ČÁST -->
     <div class="flex-shrink-0">
-        <!-- Hlavička -->
         <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
             <div>
                 <h4 class="mb-0 fw-bold">Docházka – @_currentMonth.ToString("MMMM yyyy")</h4>
-                @if (!string.IsNullOrWhiteSpace(Attendance.Settings.UserName))
-                {
-                    <small class="text-muted">
-                        @Attendance.Settings.UserName
-                        @(string.IsNullOrWhiteSpace(Attendance.Settings.PersonalNumber) ? "" : $"(os. č. {Attendance.Settings.PersonalNumber})")
-                    </small>
-                }
+                <small class="text-muted">
+                    @if (!string.IsNullOrWhiteSpace(Attendance.Settings.UserName))
+                    {
+                        <span>
+                            @Attendance.Settings.UserName
+                            @(string.IsNullOrWhiteSpace(Attendance.Settings.PersonalNumber) ? "" : $"(os. č. {Attendance.Settings.PersonalNumber})")
+                            •
+                        </span>
+                    }
+                    Úložiště: <strong>@Attendance.ActiveProvider.DisplayName</strong>
+                </small>
             </div>
 
             <div class="d-flex gap-2 flex-wrap">
@@ -29,7 +31,7 @@
                     @(_isClockedIn? "⏹ Pípnout ODCHOD" : "▶ Pípnout PŘÍCHOD")
                 </button>
                 <a href="/nastaveni" class="btn btn-outline-dark btn-sm">
-                    ⚙ Nastavení & Záloha
+                    ⚙ Nastavení & Úložiště
                 </a>
             </div>
         </div>
@@ -147,7 +149,6 @@
                         .Distinct()
                         .ToList();
 
-                    <!-- Řádek dne -->
                     <tr class="@rowClass" style="cursor: pointer;" @onclick="() => ToggleSelectDay(day)">
                         <td class="text-nowrap">
                             <span class="me-1 text-muted">@(isSelected? "▼" : "▶")</span>
@@ -200,7 +201,6 @@
                         <td>@RenderStatusBadge(day.Status)</td>
                     </tr>
 
-                    <!-- ROZBALENÁ EDITACE KONKRÉTNÍHO DNE (S AUTOMATICKÝM UKLÁDÁNÍM) -->
                     @if (isSelected && _selectedDay != null)
                     {
                         <tr>
@@ -232,7 +232,6 @@
                                         </div>
                                     }
 
-                                    <!-- Přednastavené volby NAHOŘE -->
                                     @if (!_selectedDay.IsLocked)
                                     {
                                         <div class="d-flex gap-2 mb-3 flex-wrap">
@@ -243,7 +242,6 @@
                                         </div>
                                     }
 
-                                    <!-- Zarámované jednotlivé aktivity -->
                                     @if (!_selectedDay.Blocks.Any())
                                     {
                                         <div class="text-muted small fst-italic mb-3">Zatím nejsou zadané žádné časové úseky.</div>
@@ -255,7 +253,6 @@
                                             {
                                                 <div class="card border-secondary shadow-sm bg-white">
                                                     <div class="card-body p-2">
-                                                        <!-- Řádek 1: Typ aktivity, časy, délka, smazat -->
                                                         <div class="row g-2 align-items-center mb-2">
                                                             <div class="col-md-3">
                                                                 <select class="form-select form-select-sm fw-semibold"
@@ -294,7 +291,6 @@
                                                             </div>
                                                         </div>
 
-                                                        <!-- Řádek 2: CN, Překročení hranice a poznámka k této aktivitě -->
                                                         <div class="row g-2 align-items-center pt-1 border-top">
                                                             <div class="col-auto">
                                                                 <div class="form-check form-check-inline mb-0">
@@ -345,7 +341,6 @@
                                         </div>
                                     }
 
-                                    <!-- Celodenní poznámka a volitelné odeslání dne ke schválení -->
                                     <div class="row g-2 align-items-end">
                                         <div class="col-md-8">
                                             <label class="form-label small fw-semibold mb-1">Obecná poznámka k celému dni</label>
@@ -399,14 +394,17 @@
             Nav.NavigateTo("/", replace: true);
         }
 
-        RefreshMonthData();
+        await RefreshMonthDataAsync();
     }
 
-    private void RefreshMonthData()
+    private async Task RefreshMonthDataAsync()
     {
+        await Attendance.EnsureMonthLoadedAsync(_currentMonth.Year, _currentMonth.Month);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        await Attendance.EnsureMonthLoadedAsync(today.Year, today.Month);
+
         _monthDays.Clear();
         int daysCount = DateTime.DaysInMonth(_currentMonth.Year, _currentMonth.Month);
-        var today = DateOnly.FromDateTime(DateTime.Now);
 
         TimeSpan totalMonthSpan = TimeSpan.Zero;
         TimeSpan upToTodaySpan = TimeSpan.Zero;
@@ -452,7 +450,7 @@
     private async Task HandleQuickClock()
     {
         _statusMessage = await Attendance.ToggleClockInOutAsync();
-        RefreshMonthData();
+        await RefreshMonthDataAsync();
     }
 
     private async Task ChangeMonth(int delta)
@@ -461,7 +459,7 @@
         _currentMonth = _currentMonth.AddMonths(delta);
         _selectedDay = null;
         _autoSaveStatus = null;
-        RefreshMonthData();
+        await RefreshMonthDataAsync();
     }
 
     private async Task GoToCurrentMonth()
@@ -470,7 +468,7 @@
         _currentMonth = new DateOnly(DateTime.Now.Year, DateTime.Now.Month, 1);
         _selectedDay = null;
         _autoSaveStatus = null;
-        RefreshMonthData();
+        await RefreshMonthDataAsync();
     }
 
     private async Task ToggleSelectDay(WorkDay day)
@@ -542,7 +540,6 @@
         await AutoSaveSelectedDay();
     }
 
-    // Automatické uložení při jakékoli úpravě rozbaleného dne
     private async Task AutoSaveSelectedDay()
     {
         if (_selectedDay == null || _selectedDay.IsLocked) return;
@@ -554,7 +551,7 @@
 
         await Attendance.SaveDayAsync(_selectedDay);
         _autoSaveStatus = $"✓ Uloženo ({DateTime.Now:HH:mm:ss})";
-        RefreshMonthData();
+        await RefreshMonthDataAsync();
     }
 
     private async Task SubmitDayForApproval()
@@ -563,7 +560,7 @@
         _selectedDay.Status = ApprovalStatus.Submitted;
         await Attendance.SaveDayAsync(_selectedDay);
         _statusMessage = $"Den {_selectedDay.Date:d. M. yyyy} byl odeslán ke schválení.";
-        RefreshMonthData();
+        await RefreshMonthDataAsync();
     }
 
     private async Task SubmitWholeMonth()
@@ -573,7 +570,7 @@
         _statusMessage = submitted > 0
             ? $"Ke schválení bylo hromadně odesláno {submitted} dnů."
             : "V tomto měsíci nejsou žádné nové rozpracované dny k odeslání.";
-        RefreshMonthData();
+        await RefreshMonthDataAsync();
     }
 
     private static string GetCombinedDaySummaryNote(WorkDay day)
