@@ -1,0 +1,52 @@
+name: Publikovat Blazor WASM na GitHub Pages
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Stažení repozitáře
+        uses: actions/checkout@v4
+
+      - name: Instalace .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Kompilace a publikování aplikace
+        run: |
+          CSPROJ=$(find . -name "*.csproj" | head -n 1)
+          echo "Publikuji projekt: $CSPROJ"
+          dotnet publish "$CSPROJ" -c Release -o release --nologo
+
+      - name: Úprava cest pro GitHub Pages
+        run: |
+          REPO_NAME="${{ github.event.repository.name }}"
+          # Přepíše <base href="/" /> na název repozitáře (např. /MujVykaz/)
+          sed -i "s|<base href=\"/\" />|<base href=\"/$REPO_NAME/\" />|g" release/wwwroot/index.html
+          # Kopie index.html jako 404.html, aby fungovalo F5 na podstránkách (/nastaveni, /navod)
+          cp release/wwwroot/index.html release/wwwroot/404.html
+          # Vypne Jekyll, aby GitHub neblokoval složku _framework
+          touch release/wwwroot/.nojekyll
+
+      - name: Nahrání balíčku pro GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: release/wwwroot
+
+      - name: Nasazení na web
+        id: deployment
+        uses: actions/deploy-pages@v4
