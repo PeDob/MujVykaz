@@ -31,7 +31,6 @@
         <a href="." class="reload">Reload</a>
         <span class="dismiss">🗙</span>
     </div>
-    <!--<script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>-->
     <script>navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' });</script>
 
     <!-- Google Identity Services & Drive -->
@@ -42,10 +41,11 @@
     <script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"></script>
     <script src="js/oneDrive.js"></script>
 
-    <!-- Stažení souborů-->
+    <!-- Stažení souborů -->
     <script src="js/fileDownload.js"></script>
 
-    <script src="_framework/blazor.webassembly.js"></script>
+    <!-- Hlavní spouštěcí skript .NET 10 (s automatickým otiskem) -->
+    <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
 </body>
 
 </html>
