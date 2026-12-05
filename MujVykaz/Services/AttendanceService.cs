@@ -359,13 +359,56 @@ public class AttendanceService
         return new DateOnly(year, month, day);
     }
 
-    public string ExportAllToJson()
+    private class FullBackupDto
     {
-        var backup = new
+        public UserSettings? Settings { get; set; }
+        public List<WorkDay>? Days { get; set; }
+    }
+
+    public async Task<string> ExportAllToJsonAsync()
+    {
+        // Ujistíme se, že máme načtený alespoň aktuální rok
+        int currentYear = DateTime.Now.Year;
+        for (int m = 1; m <= 12; m++)
         {
-            Settings,
-            Days = _days.Values.OrderBy(d => d.Date).ToList()
+            await EnsureMonthLoadedAsync(currentYear, m);
+        }
+
+        var backup = new FullBackupDto
+        {
+            Settings = Settings,
+            Days = _days.Values
+                .Where(d => d.Blocks.Any() || !string.IsNullOrWhiteSpace(d.Note) || d.Status != ApprovalStatus.Draft)
+                .OrderBy(d => d.Date)
+                .ToList()
         };
         return JsonSerializer.Serialize(backup, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    public async Task<int> ImportFromJsonAsync(string json)
+    {
+        var backup = JsonSerializer.Deserialize<FullBackupDto>(json);
+        if (backup == null) return 0;
+
+        if (backup.Settings != null)
+        {
+            await SaveSettingsAsync(backup.Settings);
+        }
+
+        if (backup.Days == null || !backup.Days.Any()) return 0;
+
+        // Seskupíme dny po měsících a uložíme do aktivní větve úložiště
+        var byMonth = backup.Days.GroupBy(d => (d.Date.Year, d.Date.Month));
+        foreach (var group in byMonth)
+        {
+            await EnsureMonthLoadedAsync(group.Key.Year, group.Key.Month);
+            foreach (var day in group)
+            {
+                _days[day.Date] = day;
+            }
+            await PersistMonthAsync(group.Key.Year, group.Key.Month);
+        }
+
+        return backup.Days.Count;
     }
 }

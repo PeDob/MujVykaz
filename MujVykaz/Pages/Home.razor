@@ -3,6 +3,8 @@
 @using MujVykaz.Services
 @inject AttendanceService Attendance
 @inject NavigationManager Nav
+@inject ExcelExportService ExcelExport
+@inject IJSRuntime JS
 
 <PageTitle>Můj výkaz docházky</PageTitle>
 
@@ -102,9 +104,14 @@
                         <button class="btn btn-outline-primary" @onclick="() => ChangeMonth(1)">Další měsíc ▶</button>
                     </div>
 
-                    <button class="btn btn-sm btn-success" @onclick="SubmitWholeMonth">
-                        ✔ Odeslat celý měsíc ke schválení
-                    </button>
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-sm btn-outline-primary bg-white" @onclick="ExportMonthToExcel">
+                            📊 Exportovat do Excelu (.xlsx)
+                        </button>
+                        <button class="btn btn-sm btn-success" @onclick="SubmitWholeMonth">
+                            ✔ Odeslat celý měsíc ke schválení
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -614,4 +621,19 @@
         ApprovalStatus.Rejected => @<span class="badge bg-danger">❌ Zamítnuto</span>,
         _ => @<span></span>
         };
+
+    private async Task ExportMonthToExcel()
+    {
+        var bytes = ExcelExport.GenerateMonthExcel(_currentMonth.Year, _currentMonth.Month, _monthDays);
+        var base64 = Convert.ToBase64String(bytes);
+        var fileName = $"Vykaz_{_currentMonth:yyyy-MM}.xlsx";
+
+        await JS.InvokeVoidAsync(
+            "downloadFileFromBytes",
+            fileName,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            base64);
+
+        _statusMessage = $"Soubor {fileName} byl vygenerován a stažen.";
+    }
 }

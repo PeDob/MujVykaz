@@ -20,6 +20,8 @@ namespace MujVykaz
             builder.Services.AddScoped<IAttendanceStorage, OneDriveProvider>();
             builder.Services.AddScoped<AttendanceService>();
 
+            builder.Services.AddScoped<ExcelExportService>();
+
             await builder.Build().RunAsync();
         }
     }
