@@ -9,7 +9,7 @@ public class GoogleDriveProvider : IAttendanceStorage
     private readonly IJSRuntime _js;
 
     // Sem vlož své Client ID z Google Cloud Console:
-    private const string ClientId = "TVOJE_GOOGLE_CLIENT_ID.apps.googleusercontent.com";
+    private const string ClientId = "519970752130-u4m0ic48361sbfsk329aup6hohqd79ir.apps.googleusercontent.com";
 
     public string Key => "gdrive";
     public string DisplayName => "Google Disk (složka MujVykaz)";
