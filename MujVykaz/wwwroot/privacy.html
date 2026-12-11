@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="cs">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Zásady ochrany osobních údajů – Můj Výkaz</title>
+    <style>
+        body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #212529; line-height: 1.6; }
+        h1 { color: #03173d; }
+        h2 { margin-top: 1.8rem; font-size: 1.2rem; }
+        code { background: #f1f3f5; padding: 0.1rem 0.3rem; border-radius: 3px; }
+    </style>
+</head>
+
+<body>
+    <h1>Zásady ochrany osobních údajů</h1>
+    <p>
+        Tyto zásady se vztahují na webovou aplikaci <strong>Můj Výkaz</strong>, dostupnou na
+        <a href="./">https://pedob.github.io/MujVykaz/</a>. Provozovatelem je Petr Dobrovolný,
+        kontakt: <a href="mailto:petr.dobrovolny15@gmail.com">petr.dobrovolny15@gmail.com</a>.
+    </p>
+
+    <h2>1. Fetch a úložiště dat</h2>
+    <p>
+        Aplikace běží zcela v prohlížeči (Blazor WebAssembly). <strong>Nemá žádný vlastní server
+        ani centrální databázi.</strong> Zpracovává těchto několik skupin údajů, které do ní sám uživatel zadá:
+    </p>
+    <ul>
+        <li>nastavení (jméno, osobní číslo, denní úvazek, pravidla oběda a státu),</li>
+        <li>evidence docházky (datum, časové bloky, typ aktivity, poznámka, stav schválení),</li>
+        <li>údaj o tom, které úložiště má být aktivní.</li>
+    </ul>
+    <p>
+        Data se ukládají do <code>localStorage</code> prohlížeče. Volitelně může uživatel zapnout
+        synchronizaci s Google Diskem do složky <code>MujVykaz</code>; integrace s OneDrivem je v kódu
+        připravená, ale zatím není aktivní (chybí Application ID). Lokální kopie se ukládá vždy, i při
+        použití cloudu.
+    </p>
+
+    <h2>2. Google Drive</h2>
+    <p>
+        Přihlášení probíhá přes Google Identity Services. Aplikace žádá pouze rozsah
+        <code>https://www.googleapis.com/auth/drive.file</code>, tedy přístup k souborům, které sama
+        vytvořila nebo otevřela. Čte a zapisuje pouze <code>settings.json</code> a soubory
+        <code>RRRR-MM.json</code> ve složce <code>MujVykaz</code>.
+    </p>
+    <p>
+        Přístupový token se uchovává v <code>sessionStorage</code> prohlížeče (do zavření karty),
+        nikoli na našem serveru. Odpojení je možné v sekci <em>Nastavení &amp; Úložiště</em> nebo v
+        účtu Google pod <a href="https://myaccount.google.com/permissions">Přístup aplikací</a>.
+    </p>
+
+    <h2>3. Externí služby</h2>
+    <p>
+        Aplikace pro přihlášení načítá skripty <code>accounts.google.com/gsi/client</code> (Google)
+        a knihovnu MSAL z <code>cdn.jsdelivr.net</code>. Při aktivní synchronizaci komunikuje přímo
+        s Google Drive API, případně s Microsoft Graph API. Nepoužíváme žádné analytické nástroje,
+        reklamní SDK ani cookies vlastní aplikace; všechny trvalé údaje zůstávají v zařízení uživatele
+        nebo v jeho cloudu.
+    </p>
+
+    <h2>4. Doba uchování a odstranění dat</h2>
+    <p>
+        Data se uchovávají, dokud je uživatel sám neodstraní. V sekci <em>Nastavení &amp; Úložiště</em>
+        lze data exportovat do JSON, obnovit ze zálohy nebo cloudové úložiště odpojit. Úplné odstranění
+        místních dat se provede vyčištěním dat webu v prohlížeči; soubory na Google Disku lze smazat
+        přímo ve složce <code>MujVykaz</code>.
+    </p>
+
+    <h2>5. Změny zásad</h2>
+    <p>
+        Při změně zpracování údajů budou tyto zásady aktualizovány na téže adrese.
+    </p>
+</body>
+
+</html>
